@@ -59,6 +59,16 @@ closed scene contract with `references/interactive-scene-schema.md`, review
 `references/presenter-operation.md`. Always report both paths. The interactive
 artifact never replaces the static/print baseline.
 
+**Editable deck on claude.ai** — when the user wants to retype words, move boxes, or hand the deck over as Google Slides or PowerPoint, export the same specs as a claude.ai Slides deck. Every word becomes a text box, list item, or table cell, and process steps are joined by real connectors:
+
+```bash
+python3 scripts/export_claude_slides.py --manifest my-deck/deck.json -o my-deck/claude
+```
+
+This writes `my-deck/claude/project/` (`deck.json`, `deck.css`, `slides/<id>.html`). Six patterns export: `cover`, `section_divider`, `end_cover`, `bullet_list`, `closing`, `process_flow`. Any other pattern, the editorial presentation, the analytical layout, and ranked bullets stop the export with the slide and pattern named; nothing falls back to a picture. Tell the user which slides are blocked instead of dropping them. A `notes` field becomes the slide's speaker notes.
+
+To publish, use the claude.ai artifact tools: create an artifact from the **Slides** type, then send the files under `project/` at those same paths, with `project/deck.json`, `project/deck.css`, and the first slide in the first call. The new deck is private to the user, who can export it from Share. Once it is on claude.ai, edit it there: exporting and publishing again overwrites edits made by hand. If those tools are not available, hand over the folder and say it has not been published.
+
 **Document** — write Markdown (with `spec:`/`svg:` exhibit references where a chart belongs) and build it straight to a browser-ready, print-to-A4 HTML report:
 
 ```bash
