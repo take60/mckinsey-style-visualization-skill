@@ -1,6 +1,6 @@
 ---
 name: strategy-consulting-visualization
-description: Use when turning content into clear strategy-consulting visualizations, including board slides, reports, diagrams, quiet animated decks, or explicit dynamic and interactive decks with clickable evidence, scenario controls, what-if sliders, and deterministic presenter demos.
+description: Use when turning content into clear strategy-consulting visualizations, including board slides, reports, diagrams, decks delivered as PDF or as editable claude.ai slides, quiet animated decks, or explicit dynamic and interactive decks with clickable evidence, scenario controls, what-if sliders, and deterministic presenter demos.
 ---
 
 # Strategy Consulting Visualization
@@ -13,14 +13,40 @@ Use this skill to turn any content into professional visualization specs with st
 
 Skip the pattern-by-pattern build when the user just wants a complete, real deck or document immediately.
 
+### Choose the deck format first
+
+A slide deck can be delivered in two formats, built from the same specs:
+
+- **PDF** — for sharing and printing. Every pattern works, charts included. Words can only be changed by editing the specs and building again.
+- **claude.ai Slides** — for editing by hand in the browser, or exporting to Google Slides or PowerPoint. Only the 11 patterns listed under "Editable deck on claude.ai" work; charts do not.
+
+Follow these steps whenever the user asks for a deck:
+
+1. If the request already says which one (PDF, claude.ai, editable, both), build that. Otherwise ask once, before writing any spec: PDF, claude.ai Slides, or both. Do not pick for the user. If you cannot ask, build the PDF and say that the editable format is available.
+2. For claude.ai or both, plan the storyline with the 11 patterns only. The archetypes in `templates/decks/` each contain one to three chart slides, so rework those slides after scaffolding. If the content needs a chart, say so before building, and ask whether to use a table or key numbers instead, or to deliver a PDF.
+3. Build with the chosen format. `--to` is required, and a slide that cannot be made stops the build with nothing written:
+
+```bash
+python3 scripts/build_deck.py --manifest my-deck/deck.json --to pdf -o my-deck/out      # deck.html + deck.pdf
+python3 scripts/build_deck.py --manifest my-deck/deck.json --to claude -o my-deck/out   # claude/project/
+python3 scripts/build_deck.py --manifest my-deck/deck.json --to both -o my-deck/out
+```
+
+4. For claude.ai, publish the files as described under "Editable deck on claude.ai", look at every slide there, and give the user the link. For PDF, look at every page before handing it over.
+5. For both, tell the user that edits made on claude.ai do not reach this PDF. After editing, a new PDF comes from Share › Export on claude.ai.
+
+The interactive, motion, and document routes below are separate requests; do not ask this question for them.
+
 **Full deck** — scaffold a ready-made archetype from `templates/decks/`, then fill in the illustrative placeholders with real data:
 
 ```bash
 python3 scripts/scaffold_deck.py --list                       # 6 archetypes with slide counts
 python3 scripts/scaffold_deck.py board-update -o my-deck       # copies deck.json + specs/
 # edit my-deck/specs/*.json with real data, keeping the pattern shapes intact
-python3 scripts/build_html_deck.py --manifest my-deck/deck.json -o my-deck/deck.html
+python3 scripts/build_deck.py --manifest my-deck/deck.json --to pdf -o my-deck/out   # or claude, or both
 ```
+
+For the HTML deck alone, use `python3 scripts/build_html_deck.py --manifest my-deck/deck.json -o my-deck/deck.html`.
 
 **Click-through motion presentation** — when the reader should enter a page
 from an overview, press the exhibit or its main number for supporting detail,
@@ -62,10 +88,10 @@ artifact never replaces the static/print baseline.
 **Editable deck on claude.ai** — when the user wants to retype words, move boxes, or hand the deck over as Google Slides or PowerPoint, export the same specs as a claude.ai Slides deck. Every word becomes a text box, list item, or table cell, and process steps are joined by real connectors:
 
 ```bash
-python3 scripts/export_claude_slides.py --manifest my-deck/deck.json -o my-deck/claude
+python3 scripts/build_deck.py --manifest my-deck/deck.json --to claude -o my-deck/out
 ```
 
-This writes `my-deck/claude/project/` (`deck.json`, `deck.css`, `slides/<id>.html`). Six patterns export: `cover`, `section_divider`, `end_cover`, `bullet_list`, `closing`, `process_flow`. Any other pattern, the editorial presentation, the analytical layout, and ranked bullets stop the export with the slide and pattern named; nothing falls back to a picture. Tell the user which slides are blocked instead of dropping them. A `notes` field becomes the slide's speaker notes.
+This writes `my-deck/out/claude/project/` (`deck.json`, `deck.css`, `slides/<id>.html`). Eleven patterns export: `cover`, `section_divider`, `end_cover`, `agenda`, `bullet_list`, `summary_strip`, `kpi_scorecard`, `benchmark_table`, `process_flow`, `quote`, `closing`. Any other pattern, the editorial presentation, the analytical layout, ranked bullets, and a score breakdown stop the build with every such slide named; nothing falls back to a picture. Long text is kept in full instead of being cut with an ellipsis, so check each slide for overflow. Tell the user which slides are blocked instead of dropping them. A `notes` field becomes the slide's speaker notes.
 
 To publish, use the claude.ai artifact tools: create an artifact from the **Slides** type, then send the files under `project/` at those same paths, with `project/deck.json`, `project/deck.css`, and the first slide in the first call. The new deck is private to the user, who can export it from Share. Once it is on claude.ai, edit it there: exporting and publishing again overwrites edits made by hand. If those tools are not available, hand over the folder and say it has not been published.
 
@@ -195,10 +221,9 @@ Do not invent client names, confidential labels, benchmark data, or source citat
 Use JSON for charts and Markdown for the narrative. Generate HTML, review it in the browser, and export that same HTML to PDF. HTML is the primary layout artifact; Word is an optional separate export. Reports use A4 print styles; decks use one 16:9 slide per page.
 
 ```bash
-python3 -m pip install playwright
 python3 scripts/build_html_report.py templates/reference-layouts/decision-brief.md -o brief.html
 python3 scripts/export_pdf.py brief.html -o brief.pdf
 python3 scripts/export_pdf.py examples/demo-deck.html -o deck.pdf
 ```
 
-PDF export requires installed Google Chrome or Chromium (`--browser /path/to/browser` for a custom executable). SVG and HTML generation remain Python-standard-library only. Alternatively, open the generated HTML, choose **Save as PDF**, and select the browser’s PDF destination. Inspect every page after changing content; longer reports may need deliberate page breaks.
+PDF export requires installed Google Chrome or Chromium (`--browser /path/to/browser` for a custom executable). Python `playwright` is used when it is installed and is not required. SVG and HTML generation remain Python-standard-library only. Alternatively, open the generated HTML, choose **Save as PDF**, and select the browser’s PDF destination. Inspect every page after changing content; longer reports may need deliberate page breaks.

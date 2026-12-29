@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Export a local, self-contained HTML deck or report to PDF with Chromium.
 
-Requires Python playwright and installed Google Chrome or Chromium.
+Requires installed Google Chrome or Chromium. Python playwright is used when
+it is installed; without it the browser is started directly.
 The HTML's print CSS owns page size and pagination. No Office conversion.
 Usage: python3 scripts/export_pdf.py report.html -o report.pdf
 """
@@ -9,6 +10,7 @@ import argparse
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 
 
@@ -34,12 +36,22 @@ def find_browser(explicit=None):
     raise PDFExportError('Install Google Chrome/Chromium, or pass --browser /path/to/executable')
 
 
+def print_with_browser(source, target, executable):
+    """Print through the browser's own command line, in a throwaway profile."""
+    with tempfile.TemporaryDirectory(prefix='consulting-chrome-', ignore_cleanup_errors=True) as profile:
+        command = [executable, '--headless=new', '--disable-gpu', '--no-first-run', f'--user-data-dir={profile}',
+                   '--no-pdf-header-footer', f'--print-to-pdf={target}', source.as_uri()]
+        try:
+            subprocess.run(command, check=True, capture_output=True, timeout=120)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise PDFExportError('Chromium PDF export failed: '+str(exc)) from exc
+
 
 def render_html_pdf(source, target, executable):
     try:
         from playwright.sync_api import sync_playwright
-    except ImportError as exc:
-        raise PDFExportError('Install the optional PDF dependency: python3 -m pip install playwright') from exc
+    except ImportError:
+        return print_with_browser(source, target, executable)
     try:
         with sync_playwright() as runtime:
             browser = runtime.chromium.launch(executable_path=executable, headless=True)

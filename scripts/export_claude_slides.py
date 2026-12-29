@@ -43,8 +43,8 @@ MIN_FONT = 24        # smallest text the Slides format accepts, in slide px
 ASCENT = 0.436       # baseline offset below a line's centre, in em (Noto faces)
 SLIDE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 LABELS = {
-    "en": {"takeaways": "KEY TAKEAWAYS", "next_steps": "NEXT STEPS"},
-    "ja": {"takeaways": "要点", "next_steps": "実行事項"},
+    "en": {"takeaways": "KEY TAKEAWAYS", "next_steps": "NEXT STEPS", "target": "Target: "},
+    "ja": {"takeaways": "要点", "next_steps": "実行事項", "target": "目標："},
 }
 
 
@@ -301,6 +301,161 @@ def x_process_flow(spec: dict) -> list[str]:
     return parts + wires
 
 
+CELL_INSET = 12      # left and right cell padding, on the spec canvas
+
+
+def _run_width(value: object, size: float) -> float:
+    """Estimated width of one line of text: a full-width character is 1em wide."""
+    total = R._text_width(str(value))
+    narrow = 2 * len(str(value)) - total
+    return size * (0.54 * narrow + 0.51 * (total - narrow))
+
+
+def _line_count(value: object, width: float, size: float) -> int:
+    """Estimated number of lines once the browser has wrapped the text."""
+    total = R._text_width(str(value))
+    if not total:
+        return 1
+    return max(1, len(R.wrap(str(value), max(4, int(width * total / _run_width(value, size))))))
+
+
+def _row_lines(row: list, widths: list[float], size: float) -> int:
+    return max(_line_count(cell, w - 2 * CELL_INSET, size) for cell, w in zip(row, widths))
+
+
+def _cell_pad(rows: list, widths: list[float], size: float, height: float, most: float) -> float:
+    """Top and bottom cell padding that makes the rows share out `height`."""
+    lines = sum(_row_lines([value for value, _ in row], widths, size) for row in rows)
+    return max(6.0, min(most, (height - lines * size * 1.35) / (2 * len(rows))))
+
+
+def _table(x: float, top: float, rows: list, widths: list[float], size: float, pad: float,
+           row_classes: list[str], head: bool = False) -> str:
+    """A pinned table of (text, class) cells.
+
+    A Slides table has one type size and one cell padding, and its rows are as
+    tall as their content, so the padding is what sets the row height.
+    """
+    body = ""
+    for r, row in enumerate(rows):
+        cells = ""
+        for (value, cls), width in zip(row, widths):
+            style = f"padding:{px(pad)} {px(CELL_INSET)}" + (f"; width:{width / sum(widths):.1%}" if r == 0 else "")
+            cells += el("th" if head and r == 0 else "td", words(value), cls, style)
+        body += el("tr", cells, row_classes[r])
+    return el("table", body, font(size), pin(x, top, sum(widths)))
+
+
+def x_agenda(spec: dict) -> list[str]:
+    items, current, gap = spec["items"], spec.get("current"), 40
+    full, columns = R.W - R.ML - R.MR, 1 if len(items) <= 6 else 2
+    split = -(-len(items) // columns)
+    width, size, number_w = (full, R.T_BODY, 64) if columns == 1 else ((full - gap) / 2, R.T_LABEL, 56)
+    title_w = width - number_w
+    if any(item.get("detail") for item in items):
+        longest = max(_run_width(item["title"], size) for item in items) + 2 * CELL_INSET + 12
+        title_w = min(max(longest, width * 0.2), title_w * 0.45)
+    widths = [w for w in (number_w, title_w, width - number_w - title_w) if w > 0]
+    rows, classes = [], []
+    for number, item in enumerate(items, 1):
+        on = number == current
+        cells = [(f"{number:02d}", "primary strong"), (item["title"], "primary strong" if on else "strong"), (item.get("detail", ""), "muted")]
+        rows.append(cells[:len(widths)])
+        classes.append("tint" if on else "")
+    # One padding for both columns, so that their rows line up.
+    height = R.CHART_BOTTOM - R.CHART_TOP
+    pad = min(_cell_pad(part, widths, size, height * len(part) / split, 40) for part in (rows[:split], rows[split:]) if part)
+    return [_table(R.ML + c * (width + gap), R.CHART_TOP, rows[c * split:(c + 1) * split], widths, size, pad, classes[c * split:(c + 1) * split])
+            for c in range(columns)]
+
+
+def x_benchmark_table(spec: dict) -> list[str]:
+    columns, executive = spec["columns"], spec.get("theme") == "executive"
+    leaders = {tuple(pair) for pair in spec.get("leaders", [])}
+    best = "center primary strong" if executive else "center best strong"
+    rows = [[("", "")] + [(column, "center muted strong") for column in columns]]
+    for i, row in enumerate(spec["rows"]):
+        rows.append([(row["label"], "strong")] + [(value, best if (i, j) in leaders else "center soft") for j, value in enumerate(row["values"])])
+    # Slides shades the header row itself, so the banding starts on the second row.
+    classes = [""] + ["band" if executive and i % 2 else "" for i in range(len(spec["rows"]))]
+    label_w, top = 230, R.CHART_TOP - 10
+    height = R.CHART_BOTTOM + (8 if spec.get("annotation") else 24) - top
+    widths = [label_w] + [(R.W - R.ML - R.MR - label_w) / len(columns)] * len(columns)
+
+    def fits(size: float) -> bool:
+        plain = [[str(value) for value, _ in row] for row in rows]
+        longest = max((_run_width(word, size) for row in plain for cell in row[1:] for word in cell.split() if word.isascii()), default=0)
+        tall = sum(_row_lines(row, widths, size) for row in plain) * size * 1.35 + 12 * len(rows)
+        return tall <= height and longest <= widths[1] - 2 * CELL_INSET
+
+    sizes = ([R.T_BODY] if executive else []) + [R.T_LABEL, 18, R.T_TICK]
+    size = next((size for size in sizes if fits(size)), sizes[-1])
+    return [_table(R.ML, top, rows, widths, size, _cell_pad(rows, widths, size, height, 28), classes, head=True)]
+
+
+def x_summary_strip(spec: dict) -> list[str]:
+    blocks, focus, executive = spec["blocks"], spec.get("focus_block"), spec.get("theme") == "executive"
+    has_metrics = any("metric" in block for block in blocks)
+    col_w, inset = (R.W - R.ML - R.MR) / len(blocks), 28
+    inner_w = col_w - 2 * inset
+    # Every row starts at the same height in all columns, below its longest text.
+    baselines, y = {}, 20 + (R.T_KPI_NUM + 48 if has_metrics else 28)
+    for key, size, line_h, gap in (("claim", R.T_BODY, R.LINE_H_BODY, 10), ("proof", R.T_LABEL, R.LINE_H_LABEL, 13), ("implication", R.T_LABEL, R.LINE_H_LABEL, 0)):
+        baselines[key] = (y, size)
+        y += max(_line_count(block[key], inner_w, size) for block in blocks) * line_h + gap
+    height = max(R.CHART_BOTTOM + 24 - R.CHART_TOP, y)
+    parts = []
+    for i, block in enumerate(blocks):
+        on = i == focus
+        blue = on and not executive
+        looks = {"claim": "strong", "proof": "pale" if blue else "soft" if executive else "muted", "implication": "strong" if blue else "primary strong"}
+        inner, metric = "", block.get("metric", "")
+        if not isinstance(metric, str) or R._text_width(metric) * R.T_KPI_NUM > inner_w:
+            raise R.RenderSpecError("summary_strip metric must be a short string that fits its column")
+        if metric:
+            look = "" if blue or (focus is not None and not on) else " primary"
+            inner += text(inset - 8, 20 + R.T_KPI_NUM, inner_w, words(metric), R.T_KPI_NUM, "strong" + look)
+        for key, look in looks.items():
+            baseline, size = baselines[key]
+            inner += text(inset - 8, baseline, inner_w, words(block[key], units(inner_w, size)), size, look)
+        tone = "tile" + (" blue" if blue else " on" if on else "")
+        parts.append(el("div", inner, tone, pin(R.ML + col_w * i + 8, R.CHART_TOP, col_w - 16, height)))
+    return parts
+
+
+def x_kpi_scorecard(spec: dict) -> list[str]:
+    metrics, columns, gap = spec["metrics"], spec.get("columns", 3), 24
+    width = (R.W - R.ML - R.MR - gap * (columns - 1)) / columns
+    height = min(150.0, (R.CHART_BOTTOM - R.CHART_TOP) / -(-len(metrics) // columns) - 14)
+    target = LABELS["ja" if spec.get("lang") == "ja" else "en"]["target"]
+    parts = []
+    for i, metric in enumerate(metrics):
+        trend = str(metric.get("trend", ""))
+        trend_w = _run_width(trend, R.T_LABEL) + 16 if trend else 0
+        middle = round(height * 88 / 150)
+        inner = text(24, round(height * 0.2), width - 42, words(metric["label"]), R.T_LABEL, "muted strong")
+        inner += text(24, middle, width - 42 - trend_w, words(metric["value"]), R.T_KPI_NUM, "strong", extra="white-space:nowrap")
+        if trend:
+            tone = "risk" if metric.get("status") == "risk" else "trend"
+            inner += text(width - 18 - trend_w, middle, trend_w, words(trend), R.T_LABEL, f"{tone} strong right")
+        if metric.get("target"):
+            inner += text(24, height - 16, width - 42, words(f"{target}{metric['target']}"), R.T_LABEL, "muted")
+        x, y = R.ML + (i % columns) * (width + gap), R.CHART_TOP + (i // columns) * (height + 18)
+        parts.append(el("div", inner, "tile", pin(x, y, width, height)))
+    return parts
+
+
+def x_quote(spec: dict) -> list[str]:
+    # The lines flow in one box, so a longer quote pushes its attribution down.
+    inner = el("p", words(spec["text"], 50), f"quote {font(R.T_STATEMENT)}", f"line-height:{px(46)}")
+    if spec.get("attribution"):
+        inner += el("p", words(f"— {spec['attribution']}"), f"{font(R.T_LABEL)} soft strong", f"margin-top:{px(42)}")
+    if spec.get("context"):
+        inner += el("p", words(spec["context"]), f"{font(R.T_LABEL)} muted", f"margin-top:{px(2 if spec.get('attribution') else 42)}")
+    return [text(R.ML, R.CHART_TOP + 70, 120, "“", R.T_QUOTE_MARK, "mark", ratio=1),
+            el("div", inner, "", pin(R.ML + 60, top_for(R.CHART_TOP + 160, R.T_STATEMENT, 46), 1000))]
+
+
 EXPORTERS: dict[str, Callable[[dict], list[str]]] = {
     "cover": x_cover,
     "section_divider": x_section_divider,
@@ -308,6 +463,11 @@ EXPORTERS: dict[str, Callable[[dict], list[str]]] = {
     "bullet_list": x_bullet_list,
     "closing": x_closing,
     "process_flow": x_process_flow,
+    "agenda": x_agenda,
+    "benchmark_table": x_benchmark_table,
+    "summary_strip": x_summary_strip,
+    "kpi_scorecard": x_kpi_scorecard,
+    "quote": x_quote,
 }
 
 
@@ -317,16 +477,28 @@ def register(pattern: str, exporter: Callable[[dict], list[str]]) -> None:
 
 
 # ---------------------------------------------------------------- deck
-def check_supported(spec: dict) -> None:
+def unsupported(spec: dict) -> str:
+    """Why this slide cannot be exported as editable parts, or "" if it can."""
     pattern = spec.get("pattern", "")
-    if pattern not in EXPORTERS:
-        raise R.RenderSpecError(f"pattern {pattern!r} has no editable claude.ai export yet. Supported: {', '.join(sorted(EXPORTERS))}")
-    if spec.get("presentation"):
-        raise R.RenderSpecError(f"pattern {pattern!r} with presentation {spec['presentation']!r} has no editable claude.ai export yet")
-    if spec.get("layout", "standard") != "standard":
-        raise R.RenderSpecError(f"pattern {pattern!r} with layout {spec['layout']!r} has no editable claude.ai export yet")
-    if pattern == "bullet_list" and R._ranked_bullets(spec):
-        raise R.RenderSpecError("ranked bullet_list has no editable claude.ai export yet")
+    variant = ""
+    if pattern in EXPORTERS:
+        if spec.get("presentation"):
+            variant = f" with presentation {spec['presentation']!r}"
+        elif spec.get("layout", "standard") != "standard":
+            variant = f" with layout {spec['layout']!r}"
+        elif pattern == "bullet_list" and R._ranked_bullets(spec):
+            variant = " with ranked bullets"
+        elif pattern == "summary_strip" and (spec.get("model_context") or {}).get("kind") == "score_breakdown":
+            variant = " with a score breakdown"
+        if not variant:
+            return ""
+    return f"pattern {pattern!r}{variant} has no editable claude.ai export yet"
+
+
+def check_supported(spec: dict) -> None:
+    reason = unsupported(spec)
+    if reason:
+        raise R.RenderSpecError(f"{reason}. Supported: {', '.join(sorted(EXPORTERS))}")
 
 
 def slide_html(spec: dict, slide_id: str, position: int = 0) -> str:
@@ -356,7 +528,8 @@ def _mix(color: str, over: str, alpha: float) -> str:
 def deck_faces(specs: list[dict]) -> tuple[dict, str, str]:
     suffix = " JP" if any(spec.get("lang") == "ja" for spec in specs) else ""
     sans, serif = f"Noto Sans{suffix}", f"Noto Serif{suffix}"
-    weights = "400;700" if any(spec.get("theme") != "executive" for spec in specs) else "700"
+    regular = any(spec.get("theme") != "executive" or spec.get("pattern") == "quote" for spec in specs)
+    weights = "400;700" if regular else "700"
     faces = {}
     for family, wght in ((sans, "400;600;700"), (serif, weights)):
         href = f"https://fonts.googleapis.com/css2?family={family.replace(' ', '+')}:wght@{wght}&display=swap"
@@ -403,6 +576,11 @@ div, p, ul, ol, pre {{ box-sizing: border-box; }}
 .muted {{ color: var(--muted); }}
 .pale {{ color: var(--pale); }}
 .right {{ text-align: right; }}
+.center {{ text-align: center; }}
+.trend {{ color: {R.BLUE2}; }}
+.risk {{ color: {R.RED}; }}
+.quote {{ font-family: "{serif}", serif; }}
+.mark {{ font-family: "{serif}", serif; color: {R.BLUE_TINT}; }}
 .chrome {{ color: var(--muted); }}
 .pageno::after {{ content: counter(page); }}
 .rail {{ display: flex; gap: 82px; }}
@@ -422,6 +600,12 @@ ul, ol {{ margin: 0; }}
 .card.on {{ border-top: 5px solid var(--primary); background: var(--tint); }}
 .node {{ background: var(--fill); }}
 .node.blue {{ background: var(--primary); color: #FFFFFF; }}
+.tile {{ background: #FFFFFF; border-top: 5px solid #FFFFFF; }}
+.tile.on {{ background: var(--tint); border-top: 5px solid var(--primary); }}
+.tile.blue {{ background: var(--primary); border-top: 5px solid var(--primary); color: #FFFFFF; }}
+.tint {{ background: var(--tint); }}
+.band {{ background: var(--fill); }}
+.best {{ background: var(--primary); color: #FFFFFF; }}
 .wire {{ color: var(--muted); border-width: 3px; }}
 """
 
